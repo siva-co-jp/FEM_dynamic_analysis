@@ -1,0 +1,710 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1.0">
+<title>3層建物 2DフレームFEM 横揺れ動的解析</title>
+<style>
+:root{
+  --bg:#f4f6f8;--card:#fff;--text:#1f2937;--muted:#667085;--line:#d0d5dd;
+  --blue:#2563eb;--orange:#d97706;--green:#059669;--red:#dc2626;--dark:#111827;
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font-family:system-ui,-apple-system,"Segoe UI","Yu Gothic UI","Meiryo",sans-serif}
+header{background:var(--dark);color:#fff;padding:18px 22px}
+header h1{margin:0;font-size:22px}
+header p{margin:6px 0 0;color:#d1d5db;font-size:13px}
+main{max-width:1550px;margin:auto;padding:18px;display:grid;grid-template-columns:410px 1fr;gap:16px}
+.card{background:var(--card);border:1px solid #e5e7eb;border-radius:12px;padding:16px;box-shadow:0 1px 2px rgba(0,0,0,.04)}
+.stack{display:grid;gap:16px}
+h2{font-size:17px;margin:0 0 12px}
+h3{font-size:14px;margin:16px 0 8px;color:#344054}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.grid3{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.field{display:flex;flex-direction:column;gap:4px}
+label,.small{font-size:12px;color:#475467}
+input,select,button{font:inherit}
+input,select{width:100%;padding:7px 8px;border:1px solid var(--line);border-radius:7px;background:#fff}
+button{border:0;border-radius:8px;padding:9px 12px;cursor:pointer}
+.primary{background:var(--blue);color:#fff;font-weight:700}
+.secondary{background:#eef2f6;color:#344054}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:end}
+.warn{font-size:12px;color:#b42318;min-height:18px;margin-top:6px}
+.note{font-size:12px;color:#667085;line-height:1.6}
+.metrics{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.metric{background:#f9fafb;border:1px solid #eaecf0;border-radius:8px;padding:10px}
+.metric span{font-size:11px;color:#667085}
+.metric b{display:block;font-size:17px;margin-top:2px}
+canvas{width:100%;height:auto;border:1px solid #eaecf0;border-radius:8px;background:#fff}
+table{border-collapse:collapse;width:100%;font-size:12px}
+th,td{padding:6px;border-bottom:1px solid #eaecf0;text-align:right}
+th:first-child,td:first-child{text-align:left}
+.tabs{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px}
+.tab{background:#f2f4f7;color:#344054}
+.tab.active{background:#dbeafe;color:#1d4ed8}
+.matrix{white-space:pre;font-family:ui-monospace,SFMono-Regular,Consolas,monospace;background:#f9fafb;border:1px solid #eaecf0;border-radius:8px;padding:10px;font-size:11px;overflow:auto;max-height:270px}
+.badge{display:inline-block;border-radius:999px;padding:3px 7px;background:#eef2f6;font-size:11px;color:#475467;margin-right:4px}
+@media(max-width:1000px){main{grid-template-columns:1fr}.metrics{grid-template-columns:1fr}.grid3{grid-template-columns:1fr 1fr}}
+</style>
+</head>
+<body>
+<header>
+  <h1>3層建物・2DフレームFEM 横揺れ動的解析</h1>
+  <p>Euler-Bernoulli平面フレーム要素 / 要素剛性・整合質量を組立 / 固有値解析 / Rayleigh減衰 / Newmark-β時刻歴解析</p>
+</header>
+
+<main>
+<aside class="card">
+  <h2>FEMモデル条件</h2>
+  <div class="note">
+    左右2本の柱と各階梁からなる3層1スパン平面骨組です。各節点は
+    <b>水平変位 u・鉛直変位 v・回転 θ</b> の3自由度を持ち、基礎2節点を完全固定します。
+  </div>
+
+  <h3>形状</h3>
+  <div class="grid2">
+    <div class="field"><label>柱間スパン B [m]</label><input id="span" type="number" value="6" step="0.1"></div>
+    <div class="field"><label>要素密度 ρ [kg/m³]</label><input id="rho" type="number" value="7850" step="10"></div>
+  </div>
+  <div class="grid3" style="margin-top:8px">
+    <div class="field"><label>1階高 H1 [m]</label><input id="h1" type="number" value="3.5" step="0.1"></div>
+    <div class="field"><label>2階高 H2 [m]</label><input id="h2" type="number" value="3.5" step="0.1"></div>
+    <div class="field"><label>3階高 H3 [m]</label><input id="h3" type="number" value="3.5" step="0.1"></div>
+  </div>
+
+  <h3>柱断面・材料</h3>
+  <div class="grid2">
+    <div class="field"><label>ヤング係数 Ec [GPa]</label><input id="Ec" type="number" value="205" step="1"></div>
+    <div class="field"><label>断面積 Ac [m²]</label><input id="Ac" type="number" value="0.020" step="0.001"></div>
+    <div class="field"><label>断面二次モーメント Ic [m⁴]</label><input id="Ic" type="number" value="0.00018" step="0.00001"></div>
+    <div class="field"><label>柱要素</label><input value="各層左右1要素" disabled></div>
+  </div>
+
+  <h3>梁断面・材料</h3>
+  <div class="grid2">
+    <div class="field"><label>ヤング係数 Eb [GPa]</label><input id="Eb" type="number" value="205" step="1"></div>
+    <div class="field"><label>断面積 Ab [m²]</label><input id="Ab" type="number" value="0.025" step="0.001"></div>
+    <div class="field"><label>断面二次モーメント Ib [m⁴]</label><input id="Ib" type="number" value="0.00030" step="0.00001"></div>
+    <div class="field"><label>梁要素</label><input value="各階1要素" disabled></div>
+  </div>
+
+  <h3>各階の付加床質量 [kg]</h3>
+  <div class="grid3">
+    <div class="field"><label>1階 M1</label><input id="fm1" type="number" value="10000" step="100"></div>
+    <div class="field"><label>2階 M2</label><input id="fm2" type="number" value="10000" step="100"></div>
+    <div class="field"><label>3階 M3</label><input id="fm3" type="number" value="10000" step="100"></div>
+  </div>
+
+  <h3>減衰</h3>
+  <div class="grid2">
+    <div class="field"><label>目標減衰定数 ζ [%]</label><input id="zeta" type="number" value="5" step="0.5" min="0"></div>
+    <div class="field"><label>減衰モデル</label><select id="dampModel"><option value="rayleigh">Rayleigh減衰</option><option value="none">減衰なし</option></select></div>
+  </div>
+
+  <h3>各階の横力</h3>
+  <div class="grid2">
+    <div class="field">
+      <label>荷重波形</label>
+      <select id="forceType">
+        <option value="harmonic">正弦波</option>
+        <option value="pulse">矩形パルス</option>
+        <option value="step">ステップ荷重</option>
+      </select>
+    </div>
+    <div class="field"><label>開始時刻 [s]</label><input id="t0" type="number" value="0" step="0.1"></div>
+  </div>
+  <div class="grid3" style="margin-top:8px">
+    <div class="field"><label>1階 F1 [N]</label><input id="F1" type="number" value="0" step="100"></div>
+    <div class="field"><label>2階 F2 [N]</label><input id="F2" type="number" value="0" step="100"></div>
+    <div class="field"><label>3階 F3 [N]</label><input id="F3" type="number" value="10000" step="100"></div>
+  </div>
+  <div class="grid2" style="margin-top:8px">
+    <div class="field"><label>正弦波振動数 [Hz]</label><input id="forceFreq" type="number" value="1.5" step="0.1"></div>
+    <div class="field"><label>パルス継続時間 [s]</label><input id="pulseDur" type="number" value="0.5" step="0.1"></div>
+  </div>
+
+  <h3>時刻歴解析</h3>
+  <div class="grid2">
+    <div class="field"><label>解析時間 T [s]</label><input id="T" type="number" value="12" step="0.5"></div>
+    <div class="field"><label>時間刻み Δt [s]</label><input id="dt" type="number" value="0.005" step="0.001"></div>
+  </div>
+
+  <div class="row" style="margin-top:14px">
+    <button class="primary" id="calcBtn">FEM解析実行</button>
+    <button class="secondary" id="resetBtn">初期値に戻す</button>
+  </div>
+  <div id="msg" class="warn"></div>
+
+  <h3>節点・要素モデル</h3>
+  <canvas id="meshCanvas" width="760" height="580"></canvas>
+</aside>
+
+<section class="stack">
+  <div class="card">
+    <h2>FEMモデル概要</h2>
+    <div>
+      <span class="badge">8節点</span>
+      <span class="badge">9フレーム要素</span>
+      <span class="badge">24全自由度</span>
+      <span class="badge">18自由自由度</span>
+      <span class="badge">基礎2節点固定</span>
+    </div>
+    <div class="metrics" style="margin-top:12px">
+      <div class="metric"><span>1次固有振動数</span><b id="f1">-</b><span>Hz</span></div>
+      <div class="metric"><span>2次固有振動数</span><b id="f2">-</b><span>Hz</span></div>
+      <div class="metric"><span>3次固有振動数</span><b id="f3">-</b><span>Hz</span></div>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>固有モード</h2>
+    <div class="tabs" id="modeTabs">
+      <button class="tab active" data-mode="0">1次</button>
+      <button class="tab" data-mode="1">2次</button>
+      <button class="tab" data-mode="2">3次</button>
+    </div>
+    <canvas id="modeCanvas" width="1100" height="500"></canvas>
+    <div class="small">モード図は最大節点水平変位を基準に自動倍率表示しています。</div>
+  </div>
+
+  <div class="card">
+    <h2>最大応答</h2>
+    <div class="metrics">
+      <div class="metric"><span>最大1階水平変位</span><b id="maxX1">-</b><span>m</span></div>
+      <div class="metric"><span>最大2階水平変位</span><b id="maxX2">-</b><span>m</span></div>
+      <div class="metric"><span>最大3階水平変位</span><b id="maxX3">-</b><span>m</span></div>
+    </div>
+    <div style="margin-top:12px">
+      <table>
+        <thead><tr><th>層</th><th>最大層間変位 [m]</th><th>最大層間変形角</th><th>最大柱端曲げモーメント [kN·m]</th></tr></thead>
+        <tbody id="responseTable"></tbody>
+      </table>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>時刻歴応答</h2>
+    <div class="tabs">
+      <button class="tab active" data-plot="disp">階水平変位</button>
+      <button class="tab" data-plot="drift">層間変位</button>
+      <button class="tab" data-plot="force">入力横力</button>
+    </div>
+    <canvas id="plotCanvas" width="1100" height="430"></canvas>
+  </div>
+
+  <div class="card">
+    <h2>FEM変形アニメーション</h2>
+    <div class="row" style="margin-bottom:8px">
+      <button class="secondary" id="playBtn">▶ 再生</button>
+      <button class="secondary" id="stopBtn">■ 停止</button>
+      <div class="field" style="width:160px"><label>変形表示倍率</label><input id="ampScale" type="number" value="30" min="1" step="1"></div>
+    </div>
+    <canvas id="animCanvas" width="1100" height="570"></canvas>
+    <div class="small">青：変形後、灰：変形前。表示倍率は描画だけに作用し、FEM計算値には影響しません。</div>
+  </div>
+
+  <div class="card">
+    <h2>行列・解析情報</h2>
+    <div class="matrix" id="matrixText"></div>
+  </div>
+</section>
+</main>
+
+<script>
+"use strict";
+const $=id=>document.getElementById(id);
+const nval=id=>Number($(id).value);
+let R=null, plotType="disp", selectedMode=0, raf=null, animStart=0;
+
+function zeros(n,m=null){
+  if(m===null)return Array(n).fill(0);
+  return Array.from({length:n},()=>Array(m).fill(0));
+}
+function eye(n){const A=zeros(n,n);for(let i=0;i<n;i++)A[i][i]=1;return A}
+function cloneM(A){return A.map(r=>r.slice())}
+function transpose(A){return A[0].map((_,j)=>A.map(r=>r[j]))}
+function matMul(A,B){
+  const C=zeros(A.length,B[0].length);
+  for(let i=0;i<A.length;i++)for(let k=0;k<B.length;k++){
+    const aik=A[i][k]; if(aik===0)continue;
+    for(let j=0;j<B[0].length;j++)C[i][j]+=aik*B[k][j];
+  }
+  return C;
+}
+function matVec(A,x){
+  return A.map(r=>r.reduce((s,v,j)=>s+v*x[j],0));
+}
+function matAdd(A,B){return A.map((r,i)=>r.map((v,j)=>v+B[i][j]))}
+function matScale(A,s){return A.map(r=>r.map(v=>v*s))}
+function vadd(a,b){return a.map((v,i)=>v+b[i])}
+function vsub(a,b){return a.map((v,i)=>v-b[i])}
+function vscale(a,s){return a.map(v=>v*s)}
+function absmax(a){return Math.max(...a.map(v=>Math.abs(v)))}
+function fmt(v,d=4){return Number(v).toFixed(d)}
+
+function solveLinear(A,b){
+  const n=A.length, M=A.map((r,i)=>r.concat([b[i]]));
+  for(let k=0;k<n;k++){
+    let p=k;
+    for(let i=k+1;i<n;i++)if(Math.abs(M[i][k])>Math.abs(M[p][k]))p=i;
+    if(Math.abs(M[p][k])<1e-18)throw new Error("連立方程式が特異です。断面・境界条件を確認してください。");
+    [M[k],M[p]]=[M[p],M[k]];
+    const piv=M[k][k];
+    for(let j=k;j<=n;j++)M[k][j]/=piv;
+    for(let i=0;i<n;i++)if(i!==k){
+      const f=M[i][k]; if(Math.abs(f)<1e-30)continue;
+      for(let j=k;j<=n;j++)M[i][j]-=f*M[k][j];
+    }
+  }
+  return M.map(r=>r[n]);
+}
+function inverse(A){
+  const n=A.length, inv=zeros(n,n);
+  for(let j=0;j<n;j++){
+    const e=zeros(n);e[j]=1;
+    const x=solveLinear(A,e);
+    for(let i=0;i<n;i++)inv[i][j]=x[i];
+  }
+  return inv;
+}
+function cholesky(A){
+  const n=A.length,L=zeros(n,n);
+  for(let i=0;i<n;i++){
+    for(let j=0;j<=i;j++){
+      let s=A[i][j];
+      for(let k=0;k<j;k++)s-=L[i][k]*L[j][k];
+      if(i===j){
+        if(s<=1e-12)throw new Error("質量行列が正定値ではありません。入力条件を確認してください。");
+        L[i][j]=Math.sqrt(s);
+      }else L[i][j]=s/L[j][j];
+    }
+  }
+  return L;
+}
+function invLower(L){
+  const n=L.length,R=zeros(n,n);
+  for(let col=0;col<n;col++){
+    for(let i=0;i<n;i++){
+      let s=(i===col)?1:0;
+      for(let k=0;k<i;k++)s-=L[i][k]*R[k][col];
+      R[i][col]=s/L[i][i];
+    }
+  }
+  return R;
+}
+function jacobiSym(A,maxIter=500,tol=1e-10){
+  const n=A.length,D=cloneM(A),V=eye(n);
+  for(let it=0;it<maxIter;it++){
+    let p=0,q=1,m=0;
+    for(let i=0;i<n;i++)for(let j=i+1;j<n;j++){
+      const a=Math.abs(D[i][j]); if(a>m){m=a;p=i;q=j}
+    }
+    if(m<tol)break;
+    const app=D[p][p],aqq=D[q][q],apq=D[p][q];
+    const phi=.5*Math.atan2(2*apq,aqq-app),c=Math.cos(phi),s=Math.sin(phi);
+    for(let k=0;k<n;k++)if(k!==p&&k!==q){
+      const kp=D[k][p],kq=D[k][q];
+      D[k][p]=D[p][k]=c*kp-s*kq;
+      D[k][q]=D[q][k]=s*kp+c*kq;
+    }
+    D[p][p]=c*c*app-2*s*c*apq+s*s*aqq;
+    D[q][q]=s*s*app+2*s*c*apq+c*c*aqq;
+    D[p][q]=D[q][p]=0;
+    for(let k=0;k<n;k++){
+      const vp=V[k][p],vq=V[k][q];
+      V[k][p]=c*vp-s*vq;V[k][q]=s*vp+c*vq;
+    }
+  }
+  return {values:D.map((r,i)=>r[i]),vectors:V};
+}
+
+function frameLocalK(E,A,I,L){
+  const a=E*A/L,b=12*E*I/L**3,c=6*E*I/L**2,d=4*E*I/L,e=2*E*I/L;
+  return [
+    [ a,0,0,-a,0,0],
+    [0,b,c,0,-b,c],
+    [0,c,d,0,-c,e],
+    [-a,0,0,a,0,0],
+    [0,-b,-c,0,b,-c],
+    [0,c,e,0,-c,d]
+  ];
+}
+function frameLocalM(rho,A,L){
+  const q=rho*A*L/420, L2=L*L;
+  const B=[
+    [140,0,0,70,0,0],
+    [0,156,22*L,0,54,-13*L],
+    [0,22*L,4*L2,0,13*L,-3*L2],
+    [70,0,0,140,0,0],
+    [0,54,13*L,0,156,-22*L],
+    [0,-13*L,-3*L2,0,-22*L,4*L2]
+  ];
+  return matScale(B,q);
+}
+function transform6(c,s){
+  return [
+    [c,s,0,0,0,0],
+    [-s,c,0,0,0,0],
+    [0,0,1,0,0,0],
+    [0,0,0,c,s,0],
+    [0,0,0,-s,c,0],
+    [0,0,0,0,0,1]
+  ];
+}
+function elementMatrices(n1,n2,E,A,I,rho,nodes){
+  const x1=nodes[n1][0],y1=nodes[n1][1],x2=nodes[n2][0],y2=nodes[n2][1];
+  const dx=x2-x1,dy=y2-y1,L=Math.hypot(dx,dy),c=dx/L,s=dy/L,T=transform6(c,s);
+  const kl=frameLocalK(E,A,I,L),ml=frameLocalM(rho,A,L);
+  const TT=transpose(T);
+  return {K:matMul(TT,matMul(kl,T)),M:matMul(TT,matMul(ml,T)),kl,T,L};
+}
+function assemble(global,elem,dofs){
+  for(let i=0;i<6;i++)for(let j=0;j<6;j++)global[dofs[i]][dofs[j]]+=elem[i][j];
+}
+function reduceMatrix(A,free){return free.map(i=>free.map(j=>A[i][j]))}
+function expandVector(q,free,total){
+  const u=zeros(total);free.forEach((d,i)=>u[d]=q[i]);return u;
+}
+function floorDisplacements(U){
+  // average horizontal displacement of left/right node at each floor
+  return [1,2,3].map(f=>{
+    const left=2*f,right=2*f+1;
+    return .5*(U[left*3]+U[right*3]);
+  });
+}
+function forceScalar(t,A,type,freq,t0,dur){
+  if(t<t0)return 0;
+  if(type==="harmonic")return Math.sin(2*Math.PI*freq*(t-t0));
+  if(type==="pulse")return t<=t0+dur?1:0;
+  return 1;
+}
+function createModel(){
+  const B=nval("span"),h=[nval("h1"),nval("h2"),nval("h3")];
+  const y=[0,h[0],h[0]+h[1],h[0]+h[1]+h[2]];
+  const nodes=[];
+  for(let f=0;f<4;f++){nodes.push([0,y[f]]);nodes.push([B,y[f]])}
+  const Ec=nval("Ec")*1e9,Ac=nval("Ac"),Ic=nval("Ic");
+  const Eb=nval("Eb")*1e9,Ab=nval("Ab"),Ib=nval("Ib"),rho=nval("rho");
+  const elements=[];
+  // columns: left and right, each story
+  for(let s=0;s<3;s++){
+    elements.push({n1:2*s,n2:2*(s+1),E:Ec,A:Ac,I:Ic,rho,type:"column",story:s});
+    elements.push({n1:2*s+1,n2:2*(s+1)+1,E:Ec,A:Ac,I:Ic,rho,type:"column",story:s});
+  }
+  // beams
+  for(let f=1;f<=3;f++)elements.push({n1:2*f,n2:2*f+1,E:Eb,A:Ab,I:Ib,rho,type:"beam",story:f-1});
+  return {nodes,elements,h,B,Ec,Ac,Ic,Eb,Ab,Ib,rho};
+}
+
+function analyze(){
+  try{
+    const vals=["span","h1","h2","h3","rho","Ec","Ac","Ic","Eb","Ab","Ib","fm1","fm2","fm3","T","dt"];
+    if(vals.some(id=>!isFinite(nval(id))||nval(id)<=0))throw new Error("形状・材料・質量・解析時間は正の値を入力してください。");
+    const zeta=nval("zeta")/100,Tend=nval("T"),dt=nval("dt"),t0=nval("t0"),freq=nval("forceFreq"),dur=nval("pulseDur");
+    if(zeta<0)throw new Error("減衰定数は0以上にしてください。");
+    if($("forceType").value==="harmonic"&&freq<=0)throw new Error("正弦波振動数は正の値にしてください。");
+    if($("forceType").value==="pulse"&&dur<=0)throw new Error("パルス時間は正の値にしてください。");
+
+    const model=createModel(),ndof=model.nodes.length*3;
+    const K=zeros(ndof,ndof),M=zeros(ndof,ndof);
+    const elemCache=[];
+    model.elements.forEach((e,ei)=>{
+      const em=elementMatrices(e.n1,e.n2,e.E,e.A,e.I,e.rho,model.nodes);
+      const dofs=[e.n1*3,e.n1*3+1,e.n1*3+2,e.n2*3,e.n2*3+1,e.n2*3+2];
+      assemble(K,em.K,dofs);assemble(M,em.M,dofs);
+      elemCache.push({...em,dofs,...e});
+    });
+    // Additional floor masses: half assigned to left/right floor nodes, translational DOFs.
+    const fm=[nval("fm1"),nval("fm2"),nval("fm3")];
+    for(let f=1;f<=3;f++){
+      const half=fm[f-1]/2;
+      [2*f,2*f+1].forEach(n=>{
+        M[n*3][n*3]+=half;
+        M[n*3+1][n*3+1]+=half;
+      });
+    }
+
+    const fixed=[0,1,2,3,4,5]; // base nodes 0,1 all DOF fixed
+    const free=Array.from({length:ndof},(_,i)=>i).filter(i=>!fixed.includes(i));
+    const Kr=reduceMatrix(K,free),Mr=reduceMatrix(M,free);
+
+    // Generalized eigenproblem K phi = lambda M phi using Cholesky transform.
+    const L=cholesky(Mr),Linv=invLower(L),Bsym=matMul(Linv,matMul(Kr,transpose(Linv)));
+    const eig0=jacobiSym(Bsym,1200,1e-8);
+    const pairs=eig0.values.map((lam,j)=>{
+      const y=eig0.vectors.map(r=>r[j]);
+      const phi=matVec(transpose(Linv),y);
+      return {lam,phi};
+    }).filter(p=>p.lam>1e-8).sort((a,b)=>a.lam-b.lam);
+    if(pairs.length<3)throw new Error("有効な固有モードを3個取得できませんでした。");
+
+    const modes=pairs.slice(0,Math.min(12,pairs.length)).map(p=>{
+      let phi=p.phi.slice();
+      const mx=Math.max(...phi.map(Math.abs));phi=phi.map(v=>v/mx);
+      return {w:Math.sqrt(p.lam),f:Math.sqrt(p.lam)/(2*Math.PI),phi};
+    });
+
+    let C=zeros(free.length,free.length),alpha=0,betaR=0;
+    if($("dampModel").value==="rayleigh"&&zeta>0){
+      const w1=modes[0].w,w3=modes[2].w;
+      betaR=2*zeta/(w1+w3);
+      alpha=betaR*w1*w3;
+      C=matAdd(matScale(Mr,alpha),matScale(Kr,betaR));
+    }
+
+    // Force pattern: total floor force split equally between two nodes of the floor.
+    const Famp=[nval("F1"),nval("F2"),nval("F3")];
+    const Pfull=zeros(ndof);
+    for(let f=1;f<=3;f++){
+      Pfull[(2*f)*3]=Famp[f-1]/2;
+      Pfull[(2*f+1)*3]=Famp[f-1]/2;
+    }
+    const Pr=free.map(d=>Pfull[d]);
+    const ftype=$("forceType").value;
+
+    // Newmark beta
+    const beta=.25,gamma=.5;
+    const a0=1/(beta*dt*dt),a1=gamma/(beta*dt),a2=1/(beta*dt),a3=1/(2*beta)-1,a4=gamma/beta-1,a5=dt*(gamma/(2*beta)-1);
+    const Keff=matAdd(Kr,matAdd(matScale(Mr,a0),matScale(C,a1)));
+    const KeffInv=inverse(Keff);
+
+    const N=Math.floor(Tend/dt)+1,t=new Array(N);
+    const floorX=[new Array(N),new Array(N),new Array(N)];
+    const drifts=[new Array(N),new Array(N),new Array(N)];
+    const forceHist=[new Array(N),new Array(N),new Array(N)];
+    const snapshots=new Array(N);
+    let q=zeros(free.length),v=zeros(free.length);
+    const s0=forceScalar(0,Famp,ftype,freq,t0,dur);
+    let acc=solveLinear(Mr,vsub(vscale(Pr,s0),vadd(matVec(C,v),matVec(Kr,q))));
+    t[0]=0;
+    let U=expandVector(q,free,ndof),fx=floorDisplacements(U);
+    fx.forEach((x,i)=>floorX[i][0]=x);
+    drifts[0][0]=fx[0];drifts[1][0]=fx[1]-fx[0];drifts[2][0]=fx[2]-fx[1];
+    for(let i=0;i<3;i++)forceHist[i][0]=Famp[i]*s0;
+    snapshots[0]=U;
+
+    for(let n=0;n<N-1;n++){
+      const tn=(n+1)*dt;t[n+1]=tn;
+      const sf=forceScalar(tn,Famp,ftype,freq,t0,dur);
+      const P=vscale(Pr,sf);
+      const pm=vadd(vadd(vscale(q,a0),vscale(v,a2)),vscale(acc,a3));
+      const pc=vadd(vadd(vscale(q,a1),vscale(v,a4)),vscale(acc,a5));
+      const peff=vadd(P,vadd(matVec(Mr,pm),matVec(C,pc)));
+      const qn=matVec(KeffInv,peff);
+      const an=vsub(vsub(vscale(vsub(qn,q),a0),vscale(v,a2)),vscale(acc,a3));
+      const vn=vadd(v,vscale(vadd(vscale(acc,1-gamma),vscale(an,gamma)),dt));
+      q=qn;v=vn;acc=an;
+      U=expandVector(q,free,ndof);fx=floorDisplacements(U);
+      for(let i=0;i<3;i++)floorX[i][n+1]=fx[i];
+      drifts[0][n+1]=fx[0];drifts[1][n+1]=fx[1]-fx[0];drifts[2][n+1]=fx[2]-fx[1];
+      for(let i=0;i<3;i++)forceHist[i][n+1]=Famp[i]*sf;
+      snapshots[n+1]=U;
+    }
+
+    // Maximum column end moments by story over entire history.
+    const maxMoment=[0,0,0];
+    for(let n=0;n<N;n++){
+      const UU=snapshots[n];
+      elemCache.forEach(e=>{
+        if(e.type!=="column")return;
+        const ug=e.dofs.map(d=>UU[d]),ul=matVec(e.T,ug),fl=matVec(e.kl,ul);
+        const mm=Math.max(Math.abs(fl[2]),Math.abs(fl[5]));
+        if(mm>maxMoment[e.story])maxMoment[e.story]=mm;
+      });
+    }
+
+    const maxX=floorX.map(absmax),maxD=drifts.map(absmax),driftRatio=maxD.map((d,i)=>d/model.h[i]);
+    R={model,ndof,K,M,Kr,Mr,C,free,fixed,elemCache,modes,alpha,betaR,t,floorX,drifts,forceHist,snapshots,maxX,maxD,driftRatio,maxMoment,T:Tend,dt,Famp};
+    $("msg").textContent="";
+    renderAll();
+  }catch(e){
+    console.error(e);
+    $("msg").textContent=e.message;
+  }
+}
+
+function setup(c){const ctx=c.getContext("2d");ctx.clearRect(0,0,c.width,c.height);ctx.lineCap="round";ctx.lineJoin="round";return ctx}
+function modelMap(c){
+  const B=R?R.model.B:nval("span"),H=R?R.model.h.reduce((a,b)=>a+b,0):nval("h1")+nval("h2")+nval("h3");
+  const pad={l:130,r:140,t:55,b:65};
+  const sx=(c.width-pad.l-pad.r)/B,sy=(c.height-pad.t-pad.b)/H,s=Math.min(sx,sy);
+  const x0=(c.width-B*s)/2,y0=c.height-pad.b;
+  return {X:x=>x0+x*s,Y:y=>y0-y*s,s};
+}
+function drawMesh(c,deformed=null,amp=1,showLabels=true,forceIndex=null){
+  const ctx=setup(c),model=R?R.model:createModel(),map=modelMap(c);
+  // ground
+  ctx.strokeStyle="#344054";ctx.lineWidth=3;
+  ctx.beginPath();ctx.moveTo(map.X(-.8),map.Y(0));ctx.lineTo(map.X(model.B+.8),map.Y(0));ctx.stroke();
+  for(let x=-.7;x<model.B+.7;x+=.3){ctx.lineWidth=1;ctx.beginPath();ctx.moveTo(map.X(x),map.Y(-.15));ctx.lineTo(map.X(x+.18),map.Y(0));ctx.stroke()}
+  // undeformed
+  ctx.strokeStyle="#c0c7d1";ctx.lineWidth=4;
+  model.elements.forEach(e=>{
+    const a=model.nodes[e.n1],b=model.nodes[e.n2];
+    ctx.beginPath();ctx.moveTo(map.X(a[0]),map.Y(a[1]));ctx.lineTo(map.X(b[0]),map.Y(b[1]));ctx.stroke();
+  });
+  // deformed
+  const U=deformed||zeros(model.nodes.length*3);
+  ctx.strokeStyle="#2563eb";ctx.lineWidth=5;
+  model.elements.forEach(e=>{
+    const a=model.nodes[e.n1],b=model.nodes[e.n2];
+    const ax=a[0]+U[e.n1*3]*amp, ay=a[1]+U[e.n1*3+1]*amp;
+    const bx=b[0]+U[e.n2*3]*amp, by=b[1]+U[e.n2*3+1]*amp;
+    ctx.beginPath();ctx.moveTo(map.X(ax),map.Y(ay));ctx.lineTo(map.X(bx),map.Y(by));ctx.stroke();
+  });
+  // nodes
+  model.nodes.forEach((p,i)=>{
+    const x=p[0]+U[i*3]*amp,y=p[1]+U[i*3+1]*amp;
+    ctx.fillStyle=i<2?"#111827":"#fff";ctx.strokeStyle="#1d4ed8";ctx.lineWidth=2;
+    ctx.beginPath();ctx.arc(map.X(x),map.Y(y),5,0,Math.PI*2);ctx.fill();ctx.stroke();
+    if(showLabels){
+      ctx.fillStyle="#344054";ctx.font="11px sans-serif";ctx.textAlign=p[0]===0?"right":"left";
+      ctx.fillText(`N${i+1}`,map.X(x)+(p[0]===0?-9:9),map.Y(y)-7);
+    }
+  });
+  if(showLabels){
+    ctx.fillStyle="#667085";ctx.font="12px sans-serif";ctx.textAlign="left";
+    ctx.fillText("灰：初期形状 / 青：FEM要素",15,20);
+    ctx.fillText("基礎節点 N1・N2：完全固定",15,c.height-18);
+  }
+  if(R&&forceIndex!==null){
+    const sf=R.forceHist.map(a=>a[forceIndex]);
+    const maxF=Math.max(1,...R.forceHist.flat().map(Math.abs));
+    [1,2,3].forEach(f=>{
+      const val=sf[f-1];if(Math.abs(val)<1e-10)return;
+      const Ufloor=floorDisplacements(U)[f-1]*amp;
+      const y=model.nodes[2*f][1],x=model.B+Ufloor+0.4,len=1.1*val/maxF;
+      ctx.strokeStyle="#dc2626";ctx.fillStyle="#dc2626";ctx.lineWidth=3;
+      ctx.beginPath();ctx.moveTo(map.X(x),map.Y(y));ctx.lineTo(map.X(x+len),map.Y(y));ctx.stroke();
+      const xe=map.X(x+len),sg=Math.sign(len)||1;
+      ctx.beginPath();ctx.moveTo(xe,map.Y(y));ctx.lineTo(xe-10*sg,map.Y(y)-6);ctx.lineTo(xe-10*sg,map.Y(y)+6);ctx.closePath();ctx.fill();
+    });
+  }
+}
+function renderAll(){
+  R.modes.slice(0,3).forEach((m,i)=>$("f"+(i+1)).textContent=fmt(m.f,3));
+  R.maxX.forEach((v,i)=>$("maxX"+(i+1)).textContent=fmt(v,5));
+  $("responseTable").innerHTML=[0,1,2].map(i=>{
+    const ratio=R.driftRatio[i],inv=ratio>0?Math.round(1/ratio):Infinity;
+    return `<tr><td>${i+1}層</td><td>${fmt(R.maxD[i],5)}</td><td>${(ratio*100).toFixed(3)} % ${isFinite(inv)?`(約1/${inv})`:""}</td><td>${fmt(R.maxMoment[i]/1000,2)}</td></tr>`;
+  }).join("");
+  $("matrixText").textContent=
+`運動方程式（自由自由度）:
+M q¨ + C q˙ + K q = P(t)
+
+FEM:
+節点数 = ${R.model.nodes.length}
+要素数 = ${R.model.elements.length}
+全自由度 = ${R.ndof}
+固定自由度 = ${R.fixed.length}
+自由自由度 = ${R.free.length}
+
+柱: E=${(R.model.Ec/1e9).toFixed(1)} GPa, A=${R.model.Ac}, I=${R.model.Ic}
+梁: E=${(R.model.Eb/1e9).toFixed(1)} GPa, A=${R.model.Ab}, I=${R.model.Ib}
+
+Rayleigh減衰:
+C = αM + βK
+α = ${fmt(R.alpha,7)}
+β = ${fmt(R.betaR,7)}
+
+要素:
+E1-E6 = 柱要素
+E7-E9 = 梁要素
+
+各要素はEuler-Bernoulli 2D frame element:
+[ u1, v1, θ1, u2, v2, θ2 ]`;
+
+  drawMesh($("meshCanvas"),null,1,true,null);
+  drawMode();
+  drawPlot();
+  drawAnim(0);
+}
+function drawMode(){
+  if(!R)return;
+  const mode=R.modes[selectedMode],U=expandVector(mode.phi,R.free,R.ndof);
+  const maxU=Math.max(1e-12,...R.model.nodes.slice(2).map((_,i)=>Math.abs(U[(i+2)*3])));
+  const amp=0.7/Math.max(maxU,1e-12);
+  drawMesh($("modeCanvas"),U,amp,true,null);
+  const ctx=$("modeCanvas").getContext("2d");
+  ctx.fillStyle="#111827";ctx.font="14px sans-serif";ctx.textAlign="left";
+  ctx.fillText(`${selectedMode+1}次モード   f = ${fmt(mode.f,3)} Hz`,15,40);
+}
+function axes(ctx,W,H,ymin,ymax){
+  const p={l:82,r:25,t:25,b:44};
+  ctx.strokeStyle="#98a2b3";ctx.lineWidth=1;ctx.strokeRect(p.l,p.t,W-p.l-p.r,H-p.t-p.b);
+  ctx.font="11px sans-serif";ctx.fillStyle="#475467";
+  for(let i=0;i<=5;i++){
+    const x=p.l+(W-p.l-p.r)*i/5,t=R.T*i/5;
+    ctx.textAlign="center";ctx.fillText(fmt(t,1),x,H-p.b+18);
+    ctx.strokeStyle="#eaecf0";ctx.beginPath();ctx.moveTo(x,p.t);ctx.lineTo(x,H-p.b);ctx.stroke();
+  }
+  for(let i=0;i<=4;i++){
+    const y=p.t+(H-p.t-p.b)*i/4,val=ymax-(ymax-ymin)*i/4;
+    ctx.fillStyle="#475467";ctx.textAlign="right";ctx.fillText(val.toExponential(2),p.l-7,y+4);
+    ctx.strokeStyle="#eaecf0";ctx.beginPath();ctx.moveTo(p.l,y);ctx.lineTo(W-p.r,y);ctx.stroke();
+  }
+  return {X:t=>p.l+t/R.T*(W-p.l-p.r),Y:v=>H-p.b-(v-ymin)/(ymax-ymin)*(H-p.t-p.b)};
+}
+function drawPlot(){
+  if(!R)return;
+  const c=$("plotCanvas"),ctx=setup(c),data=plotType==="disp"?R.floorX:plotType==="drift"?R.drifts:R.forceHist;
+  const ma=Math.max(1e-12,...data.flat().map(Math.abs))*1.12,map=axes(ctx,c.width,c.height,-ma,ma);
+  const cols=["#2563eb","#d97706","#059669"];
+  data.forEach((arr,s)=>{
+    ctx.strokeStyle=cols[s];ctx.lineWidth=1.6;ctx.beginPath();
+    const skip=Math.max(1,Math.floor(arr.length/3000));
+    for(let i=0;i<arr.length;i+=skip){
+      const x=map.X(R.t[i]),y=map.Y(arr[i]);i===0?ctx.moveTo(x,y):ctx.lineTo(x,y);
+    }ctx.stroke();
+  });
+  const names=plotType==="disp"?["1階","2階","3階"]:plotType==="drift"?["1層","2層","3層"]:["F1","F2","F3"];
+  names.forEach((nm,i)=>{
+    ctx.fillStyle=cols[i];ctx.fillRect(c.width-220+i*65,12,14,4);
+    ctx.fillStyle="#344054";ctx.font="12px sans-serif";ctx.textAlign="left";ctx.fillText(nm,c.width-202+i*65,17);
+  });
+  ctx.fillStyle="#344054";ctx.textAlign="center";ctx.fillText("時刻 t [s]",c.width/2,c.height-8);
+  ctx.textAlign="left";ctx.fillText(plotType==="force"?"横力 [N]":"変位 [m]",8,16);
+}
+function drawAnim(i){
+  if(!R)return;
+  const amp=Math.max(1,nval("ampScale")),maxX=Math.max(1e-12,...R.floorX.flat().map(Math.abs));
+  const geomScale=Math.min(amp,0.9/Math.max(maxX,1e-12));
+  drawMesh($("animCanvas"),R.snapshots[i],geomScale,false,i);
+  const ctx=$("animCanvas").getContext("2d");
+  ctx.fillStyle="#111827";ctx.font="14px sans-serif";ctx.textAlign="left";
+  ctx.fillText(`t = ${fmt(R.t[i],3)} s   入力倍率表示=${amp}×（自動描画上限あり）`,15,24);
+  ctx.fillStyle="#475467";
+  ctx.fillText(`x1=${fmt(R.floorX[0][i],5)} m   x2=${fmt(R.floorX[1][i],5)} m   x3=${fmt(R.floorX[2][i],5)} m`,15,$("animCanvas").height-18);
+}
+function play(){
+  if(!R)return;cancelAnimationFrame(raf);animStart=performance.now();
+  function loop(now){
+    const tt=((now-animStart)/1000)%R.T,i=Math.min(R.t.length-1,Math.floor(tt/R.dt));
+    drawAnim(i);raf=requestAnimationFrame(loop);
+  }
+  raf=requestAnimationFrame(loop);
+}
+function stop(){cancelAnimationFrame(raf);raf=null;if(R)drawAnim(0)}
+
+document.querySelectorAll("[data-mode]").forEach(b=>b.addEventListener("click",()=>{
+  document.querySelectorAll("[data-mode]").forEach(x=>x.classList.remove("active"));b.classList.add("active");
+  selectedMode=Number(b.dataset.mode);drawMode();
+}));
+document.querySelectorAll("[data-plot]").forEach(b=>b.addEventListener("click",()=>{
+  document.querySelectorAll("[data-plot]").forEach(x=>x.classList.remove("active"));b.classList.add("active");
+  plotType=b.dataset.plot;drawPlot();
+}));
+$("calcBtn").addEventListener("click",()=>{stop();analyze()});
+$("playBtn").addEventListener("click",play);
+$("stopBtn").addEventListener("click",stop);
+$("ampScale").addEventListener("change",()=>R&&drawAnim(0));
+$("resetBtn").addEventListener("click",()=>{
+  const v={span:6,rho:7850,h1:3.5,h2:3.5,h3:3.5,Ec:205,Ac:.020,Ic:.00018,Eb:205,Ab:.025,Ib:.00030,fm1:10000,fm2:10000,fm3:10000,zeta:5,F1:0,F2:0,F3:10000,t0:0,forceFreq:1.5,pulseDur:.5,T:12,dt:.005,ampScale:30};
+  Object.entries(v).forEach(([id,val])=>$(id).value=val);
+  $("forceType").value="harmonic";$("dampModel").value="rayleigh";stop();analyze();
+});
+
+analyze();
+</script>
+</body>
+</html>
